@@ -32,6 +32,8 @@ class ClientState:
 
         self.connected: bool = False
         self.sio = socketio.Client()
+        self.hole_cards_plain: Optional[list[int]] = None
+        self.to_act: bool = False
 
 
 state = ClientState()
@@ -95,6 +97,7 @@ def on_your_hole_cards(data):
             labels.append(f"?{v}")
     logging.info("Your hole cards: %s", " ".join(labels))
     print("Your hole cards:", " ".join(labels))
+    state.hole_cards_plain = plaintext
 
 
 @state.sio.on("community_card_revealed")
@@ -104,6 +107,58 @@ def on_community_revealed(data):
     value = data.get("value")
     logging.info("Community %s: %s (value=%s)", spot, label, value)
     print(f"Community {spot}: {label}")
+
+
+@state.sio.on("state_update")
+def on_state_update(data):
+    stage = data.get("stage")
+    pot = data.get("pot")
+    to_act = data.get("to_act")
+    host = data.get("host", {})
+    client = data.get("client", {})
+    print(f"Stage={stage} Pot={pot} | Host stack={host.get('stack')} bet={host.get('current_bet')} | Client stack={client.get('stack')} bet={client.get('current_bet')} | to_act={to_act}")
+
+
+@state.sio.on("your_turn")
+def on_your_turn(data):
+    stage = data.get("stage")
+    _prompt_for_action(stage)
+
+
+@state.sio.on("action_rejected")
+def on_action_rejected(data):
+    reason = data.get("reason")
+    print(f"Action rejected: {reason}")
+    # Immediately reprompt
+    _prompt_for_action(None)
+
+
+@state.sio.on("hand_result")
+def on_hand_result(data):
+    result = data.get("result")
+    winner = data.get("winner")
+    host_chips = data.get("host_chips")
+    client_chips = data.get("client_chips")
+    print(f"Hand over by {result}. Winner: {winner}. Stacks -> Host: {host_chips}, Client: {client_chips}")
+
+
+def _prompt_for_action(stage: Optional[str]):
+    print("Your turn. Enter action [fold|check|call|bet X|raise X]:", end=" ")
+    line = input().strip()
+    if not line:
+        _prompt_for_action(stage)
+        return
+    parts = line.split()
+    act = parts[0].lower()
+    amt = 0
+    if len(parts) > 1:
+        try:
+            amt = int(parts[1])
+        except Exception:
+            print("Invalid amount. Try again.")
+            _prompt_for_action(stage)
+            return
+    state.sio.emit("player_action", {"player": "client", "action": act, "amount": amt})
 
 
 def main() -> None:
